@@ -27,6 +27,7 @@ final class Prefs {
 
     // ---- intro
     static boolean introOn(Context c) { return sp(c).getBoolean("introOn", true); }
+    static boolean introFull(Context c) { return sp(c).getBoolean("introFull", true); }
     static boolean introVideo(Context c) { return sp(c).getBoolean("introVideo", true); }
     static String introCode(Context c) { return sp(c).getString("introCode", ""); }  // kosong = kode bawaan (Lua)
 

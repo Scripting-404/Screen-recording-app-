@@ -137,6 +137,7 @@ public class MainActivity extends Activity {
         // ---------- intro
         LinearLayout ci = card("6 · INTRO");
         ci.addView(switchRow("Tampilkan intro", "Kartu kecil saat rekaman dimulai", "introOn", true));
+        ci.addView(switchRow("Intro layar penuh", "Berlaku untuk kode bawaan; matikan untuk kartu kecil", "introFull", true));
         ci.addView(switchRow("Rekam intro ke dalam video", "Intro ikut terekam, termasuk di mode satu aplikasi", "introVideo", true));
         introVal = valueRow(ci, "Kode intro (Lua)", "Tulis kode sendiri untuk menggambar intro", v -> openIntroEditor());
         ci.addView(secondary("Pratinjau intro", v -> previewIntro(IntroScript.code(this))));
@@ -513,14 +514,14 @@ public class MainActivity extends Activity {
         box.addView(row1);
         LinearLayout row2 = new LinearLayout(this);
         row2.addView(rowBtn("Reset ke bawaan", false, v -> {
-            et.setText(IntroScript.DEFAULT_CODE);
+            et.setText(IntroScript.defaultCode(this));
             Prefs.sp(this).edit().remove("introCode").apply();
             Toast.makeText(this, "Dikembalikan ke bawaan", Toast.LENGTH_SHORT).show();
             refresh();
         }));
         row2.addView(rowBtn("Simpan", true, v -> {
             String c = et.getText().toString();
-            if (c.trim().isEmpty() || c.equals(IntroScript.DEFAULT_CODE)) Prefs.sp(this).edit().remove("introCode").apply();
+            if (c.trim().isEmpty() || c.equals(IntroScript.DEFAULT_CODE) || c.equals(IntroPresets.FULL_TERMINAL)) Prefs.sp(this).edit().remove("introCode").apply();
             else Prefs.sp(this).edit().putString("introCode", c).apply();
             Toast.makeText(this, "Intro disimpan", Toast.LENGTH_SHORT).show();
             refresh();

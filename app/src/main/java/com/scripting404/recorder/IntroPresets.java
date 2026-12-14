@@ -3,7 +3,8 @@ package com.scripting404.recorder;
 /** Contoh kode intro siap pakai. Dipilih dari tombol "Contoh" di editor, lalu bebas diubah. */
 final class IntroPresets {
     static final String[] NAMES = {
-            "Terminal (bawaan)",
+            "Terminal kartu (bawaan kecil)",
+            "Terminal layar penuh (bawaan)",
             "Minimal",
             "Neon",
             "Mata",
@@ -13,14 +14,74 @@ final class IntroPresets {
 
     static String code(int i) {
         switch (i) {
-            case 1: return MINIMAL;
-            case 2: return NEON;
-            case 3: return EYE;
-            case 4: return COUNTDOWN;
-            case 5: return RAINBOW;
+            case 1: return FULL_TERMINAL;
+            case 2: return MINIMAL;
+            case 3: return NEON;
+            case 4: return EYE;
+            case 5: return COUNTDOWN;
+            case 6: return RAINBOW;
             default: return IntroScript.DEFAULT_CODE;
         }
     }
+
+    static final String FULL_TERMINAL = """
+-- Intro layar penuh Scripting 404 (Lua). Semua bagian bisa diubah.
+-- Variabel: target, video, audio, res, fps, codec, bitrate, device, date, time
+local SPEED, GAP, START, HOLD = 26, 160, 500, 1500
+local CYAN, RED, TXT = "#67E8F9", "#FF3B5C", "#E5E9F0"
+
+local lines = {
+  { '$ rec --target "' .. target .. '"', CYAN },
+  { "> video  " .. video, TXT },
+  { "> audio  " .. audio, TXT },
+  { "● REC started", RED },
+}
+
+g.font("mono")
+local starts, acc, widest = {}, START, 0
+for i, l in ipairs(lines) do
+  starts[i] = acc
+  acc = acc + g.len(l[1]) * SPEED + GAP
+  widest = math.max(widest, g.measure(l[1] .. "▌", 16, true))
+end
+local DUR = acc + HOLD
+local W, H = screen.w, screen.h
+local X = math.max(14, (W - widest) / 2)
+
+intro = { w = W, h = H, duration = DUR + 400, pos = "full", from = "none", enter = 300, exit = 400 }
+
+function draw(t)
+  local fade = ease_out(clamp(t / 300, 0, 1)) * (1 - ease_in(clamp((t - DUR) / 400, 0, 1)))
+  g.color(0, 0, 0, 215 * fade); g.rect(0, 0, W, H)
+  g.color(255, 59, 92, 40 * fade); g.rect(0, (t / 6) % H, W, 2)
+  g.alpha(fade)
+
+  g.font("mono")
+  g.color("#9AA4B8"); g.text("scripting404 ~ rec", X, H / 2 - 100, 12)
+  g.color(255, 59, 92, 255 * (1 - 0.7 * pulse(t, 900))); g.circle(X - 10, H / 2 - 104, 4)
+
+  for i, l in ipairs(lines) do
+    local s = l[1]
+    local n = g.len(s)
+    local rel = t - starts[i]
+    local shown = ""
+    if rel >= 0 then
+      if rel / SPEED + 1 < n then
+        shown = typewrite(s, rel, SPEED) .. "▌"
+      elseif i == #lines then
+        shown = s .. (blink(rel - n * SPEED, 420) and "▌" or " ")
+      else
+        shown = s
+      end
+    end
+    g.color(l[2])
+    g.text(shown, X, H / 2 - 56 + (i - 1) * 30, 16, true)
+  end
+
+  g.color(RED); g.rect(0, H - 4, W * clamp(1 - t / DUR, 0, 1), 4)
+  g.alpha(1)
+end
+""";
 
     private static final String MINIMAL = """
 -- Minimal: satu pil kecil di kanan atas

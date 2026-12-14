@@ -24,6 +24,7 @@ import org.luaj.vm2.compiler.LuaC;
 import org.luaj.vm2.lib.BaseLib;
 import org.luaj.vm2.lib.Bit32Lib;
 import org.luaj.vm2.lib.MathLib;
+import org.luaj.vm2.lib.PackageLib;
 import org.luaj.vm2.lib.StringLib;
 import org.luaj.vm2.lib.TableLib;
 import org.luaj.vm2.lib.VarArgFunction;
@@ -178,7 +179,12 @@ function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math
     // ------------------------------------------------------------ pembuatan
     static String code(Context c) {
         String s = Prefs.introCode(c);
-        return s == null || s.trim().isEmpty() ? DEFAULT_CODE : s;
+        return s == null || s.trim().isEmpty() ? defaultCode(c) : s;
+    }
+
+    /** Kode bawaan: layar penuh (default) atau kartu kecil, sesuai pengaturan. */
+    static String defaultCode(Context c) {
+        return Prefs.introFull(c) ? IntroPresets.FULL_TERMINAL : DEFAULT_CODE;
     }
 
     /** Membuat intro dari kode; bila kode error, otomatis memakai kode bawaan dan mengisi loadError(). */
@@ -235,12 +241,15 @@ function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math
         Callable<Object[]> job = () -> {
             Globals gl = new Globals();
             gl.load(new BaseLib());
+            gl.load(new PackageLib());
             gl.load(new Bit32Lib());
             gl.load(new TableLib());
             gl.load(new StringLib());
             gl.load(new MathLib());
             LoadState.install(gl);
             LuaC.install(gl);
+            gl.set("package", LuaValue.NIL);
+            gl.set("require", LuaValue.NIL);
             gl.set("dofile", LuaValue.NIL);
             gl.set("loadfile", LuaValue.NIL);
             gfx = new Gfx();
