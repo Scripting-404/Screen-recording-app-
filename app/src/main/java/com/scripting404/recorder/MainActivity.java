@@ -3,18 +3,27 @@ package com.scripting404.recorder;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -38,7 +47,8 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private Button heroBtn;
     private TextView[] permChip = new TextView[3];
-    private TextView shizChip, targetVal;
+    private static final int REQ_SAF = 7;
+    private TextView shizChip, targetVal, safVal, galVal, introVal;
 
     private final Shizuku.OnRequestPermissionResultListener permL = (rc, gr) -> runOnUiThread(this::refresh);
     private final Shizuku.OnBinderReceivedListener binderL = () -> runOnUiThread(this::refresh);
@@ -48,11 +58,13 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
+        sv.setClipToPadding(false);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(40), dp(16), dp(40));
         sv.addView(root);
         setContentView(sv);
+        edgeToEdge(sv);
 
         // ---------- header
         LinearLayout head = new LinearLayout(this);
@@ -85,8 +97,12 @@ public class MainActivity extends Activity {
 
         // ---------- audio
         LinearLayout c2 = card("2 · SUMBER AUDIO");
-        c2.addView(text("Hanya suara dari aplikasi pilihan Anda yang direkam. Game yang memblokir capture akan terekam senyap.", 13, DIM, false));
+        c2.addView(text("Pilih suara yang direkam. Game yang memblokir capture akan terekam senyap, mikrofon tetap terekam.", 13, DIM, false));
+        cycleRow(c2, "Mode audio", "Sistem sudah termasuk suara aplikasi", "amode", new int[]{0, 1, 2, 3, 4},
+                new String[]{"Aplikasi", "Mikrofon", "Aplikasi + Mikrofon", "Sistem", "Sistem + Mikrofon"}, 0);
         targetVal = valueRow(c2, "Aplikasi sumber audio", "Ketuk untuk memilih game", v -> pickTarget());
+        cycleRow(c2, "Volume mikrofon", "Dipakai pada mode yang memakai mikrofon", "micGain", new int[]{50, 75, 100, 150, 200},
+                new String[]{"50%", "75%", "100%", "150%", "200%"}, 100);
         c2.addView(switchRow("Rekam audio", "Matikan jika hanya butuh video", "audio", true));
 
         // ---------- kualitas
@@ -108,8 +124,25 @@ public class MainActivity extends Activity {
                 new String[]{"Mati", "2 detik", "3 detik", "5 detik", "8 detik"}, 3000);
         c4.addView(switchRow("Sembunyikan saat merekam", "Untuk mode seluruh layar, supaya tombol tidak ikut terekam", "hideBtn", false));
 
+        // ---------- penyimpanan
+        LinearLayout cs = card("5 · PENYIMPANAN");
+        cycleRow(cs, "Lokasi simpan", "Galeri HP, atau folder pilihan (memori / kartu SD)", "saveMode", new int[]{0, 1},
+                new String[]{"Galeri HP", "Folder pilihan"}, 0);
+        cycleRow(cs, "Induk folder galeri", "Dipakai saat lokasi = Galeri HP", "saveBase", new int[]{0, 1},
+                new String[]{"Movies", "DCIM"}, 0, this::refresh);
+        galVal = valueRow(cs, "Nama folder galeri", "Dibuat otomatis jika belum ada", v -> askGalleryFolder());
+        safVal = valueRow(cs, "Folder pilihan", "Pilih folder di memori internal atau kartu SD", v -> pickSafFolder());
+        valueRow(cs, "Buat folder baru", "Dibuat di dalam folder pilihan", v -> createSafFolder()).setText("Buat  ›");
+
+        // ---------- intro
+        LinearLayout ci = card("6 · INTRO");
+        ci.addView(switchRow("Tampilkan intro", "Kartu kecil saat rekaman dimulai", "introOn", true));
+        ci.addView(switchRow("Rekam intro ke dalam video", "Intro ikut terekam, termasuk di mode satu aplikasi", "introVideo", true));
+        introVal = valueRow(ci, "Kode intro", "Ubah teks, warna, posisi, dan kecepatan", v -> openIntroEditor());
+        ci.addView(secondary("Pratinjau intro", v -> previewIntro(IntroSpec.script(this))));
+
         // ---------- shizuku
-        LinearLayout c5 = card("5 · SHIZUKU (opsional)");
+        LinearLayout c5 = card("7 · SHIZUKU (opsional)");
         shizChip = chipRow(c5, "Status Shizuku");
         c5.addView(secondary("Hubungkan Shizuku", v -> connectShizuku()));
         c5.addView(secondary("Auto-izin + kecualikan hemat baterai", v -> shizukuSetup()));
@@ -140,6 +173,9 @@ public class MainActivity extends Activity {
         if (ShizukuHelper.granted()) setChip(shizChip, true, "Terhubung", "");
         else setChip(shizChip, false, "", ShizukuHelper.available() ? "Belum diizinkan" : "Tidak berjalan");
         targetVal.setText(targetLabel() + "  ›");
+        galVal.setText(Prefs.galleryPath(this) + "  ›");
+        safVal.setText(safStatus() + "  ›");
+        introVal.setText((Prefs.introScript(this).trim().isEmpty() ? "Bawaan" : "Kustom") + "  ›");
         heroBtn.setText(RecorderService.overlayRunning ? "Matikan tombol melayang" : "Aktifkan tombol melayang");
     }
 
@@ -227,6 +263,219 @@ public class MainActivity extends Activity {
                     Prefs.sp(this).edit().putString("target", which == 0 ? "" : items.get(which - 1)[2]).apply();
                     refresh();
                 }).show();
+    }
+
+    // ============================================================ layar penuh
+    private void edgeToEdge(View sv) {
+        Window w = getWindow();
+        w.setStatusBarColor(0);
+        w.setNavigationBarColor(0);
+        w.setStatusBarContrastEnforced(false);
+        w.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+        } else {
+            sv.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        WindowManager.LayoutParams a = w.getAttributes();
+        a.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(a);
+        sv.setOnApplyWindowInsetsListener((v, ins) -> {
+            int l, t, r, b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                l = i.left; t = i.top; r = i.right; b = i.bottom;
+            } else {
+                l = ins.getSystemWindowInsetLeft(); t = ins.getSystemWindowInsetTop();
+                r = ins.getSystemWindowInsetRight(); b = ins.getSystemWindowInsetBottom();
+            }
+            root.setPadding(dp(16) + l, dp(20) + t, dp(16) + r, dp(24) + b);
+            return ins;
+        });
+        sv.requestApplyInsets();
+    }
+
+    // ============================================================ penyimpanan
+    private String safStatus() {
+        String dir = Prefs.safDir(this), tree = Prefs.safTree(this);
+        if (dir.isEmpty() || tree.isEmpty()) return "Belum dipilih";
+        boolean ok = false;
+        for (android.content.UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+            if (p.getUri().toString().equals(tree) && p.isWritePermission()) ok = true;
+        }
+        return ok ? Prefs.safLabel(this) : "Izin hilang, pilih ulang";
+    }
+
+    private void pickSafFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        Toast.makeText(this, "Pilih folder, atau ketuk ikon folder+ untuk membuat folder baru. Bisa di kartu SD.", Toast.LENGTH_LONG).show();
+        try { startActivityForResult(i, REQ_SAF); }
+        catch (Throwable t) { Toast.makeText(this, "Pemilih folder tidak tersedia", Toast.LENGTH_SHORT).show(); }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_SAF || res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri tree = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(tree,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            String old = Prefs.safTree(this);
+            if (!old.isEmpty() && !old.equals(tree.toString())) {
+                try {
+                    getContentResolver().releasePersistableUriPermission(Uri.parse(old),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Throwable ignored) { }
+            }
+            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+            Prefs.sp(this).edit().putString("safTree", tree.toString()).putString("safDir", doc.toString())
+                    .putInt("saveMode", 1).apply();
+            Toast.makeText(this, "Rekaman akan disimpan di " + Prefs.safLabel(this), Toast.LENGTH_LONG).show();
+        } catch (Throwable t) {
+            Toast.makeText(this, "Folder ini tidak bisa dipakai, pilih folder lain", Toast.LENGTH_LONG).show();
+        }
+        refresh();
+    }
+
+    private void createSafFolder() {
+        if (Prefs.safDir(this).isEmpty()) {
+            Toast.makeText(this, "Pilih folder dulu", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText et = input("Nama folder baru", "");
+        new AlertDialog.Builder(this).setTitle("Buat folder baru").setView(pad(et))
+                .setPositiveButton("Buat", (d, w) -> {
+                    String n = et.getText().toString().replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+                    if (n.isEmpty()) return;
+                    try {
+                        Uri nu = DocumentsContract.createDocument(getContentResolver(), Uri.parse(Prefs.safDir(this)),
+                                DocumentsContract.Document.MIME_TYPE_DIR, n);
+                        if (nu == null) throw new IllegalStateException();
+                        Prefs.sp(this).edit().putString("safDir", nu.toString()).putInt("saveMode", 1).apply();
+                        Toast.makeText(this, "Folder dibuat: " + Prefs.safLabel(this), Toast.LENGTH_LONG).show();
+                        refresh();
+                    } catch (Throwable t) {
+                        Toast.makeText(this, "Gagal membuat folder", Toast.LENGTH_LONG).show();
+                    }
+                }).setNegativeButton("Batal", null).show();
+    }
+
+    private void askGalleryFolder() {
+        EditText et = input("Nama folder", Prefs.saveFolder(this));
+        new AlertDialog.Builder(this).setTitle("Nama folder galeri").setView(pad(et))
+                .setPositiveButton("Simpan", (d, w) -> {
+                    Prefs.sp(this).edit().putString("saveFolder", et.getText().toString()).apply();
+                    refresh();
+                }).setNegativeButton("Batal", null).show();
+    }
+
+    private EditText input(String hint, String value) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setText(value);
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT);
+        return et;
+    }
+
+    private View pad(View v) {
+        LinearLayout l = new LinearLayout(this);
+        l.setPadding(dp(20), dp(8), dp(20), 0);
+        l.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return l;
+    }
+
+    // ============================================================ intro
+    private void previewIntro(String script) {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Beri izin tampil di atas aplikasi lain dulu", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        IntroOverlay.show(getApplicationContext(), IntroSpec.parse(script, IntroSpec.sampleVars(this)));
+    }
+
+    private void openIntroEditor() {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(BG);
+        box.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(text("Kode intro", 20, TXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView close = text("Tutup", 15, ACC, true);
+        close.setOnClickListener(v -> dlg.dismiss());
+        head.addView(close);
+        box.addView(head);
+
+        box.addView(text("Satu baris = satu baris di kartu intro.\n"
+                + "Warna: awali baris dengan [cyan] [white] [red] [green] [yellow] [dim] atau [#RRGGBB].\n"
+                + "Perintah: #title teks, #hold ms, #speed ms, #pos tl|tr|bl|br|c\n"
+                + "Variabel: {target} {video} {audio} {res} {fps} {codec} {bitrate} {device} {date} {time}", 12, DIM, false));
+
+        EditText et = new EditText(this);
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setTextSize(13);
+        et.setTextColor(TXT);
+        et.setHintTextColor(DIM);
+        et.setBackground(round(ROW, 12, 0, 0));
+        et.setPadding(dp(12), dp(12), dp(12), dp(12));
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setHorizontallyScrolling(false);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        et.setText(IntroSpec.script(this));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        elp.topMargin = dp(10);
+        elp.bottomMargin = dp(10);
+        box.addView(et, elp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(rowBtn("Pratinjau", false, v -> previewIntro(et.getText().toString())));
+        row.addView(rowBtn("Reset", false, v -> {
+            et.setText(IntroSpec.DEFAULT);
+            Prefs.sp(this).edit().remove("introScript").apply();
+            Toast.makeText(this, "Dikembalikan ke bawaan", Toast.LENGTH_SHORT).show();
+            refresh();
+        }));
+        row.addView(rowBtn("Simpan", true, v -> {
+            String s = et.getText().toString();
+            if (s.trim().isEmpty() || s.equals(IntroSpec.DEFAULT)) Prefs.sp(this).edit().remove("introScript").apply();
+            else Prefs.sp(this).edit().putString("introScript", s).apply();
+            Toast.makeText(this, "Intro disimpan", Toast.LENGTH_SHORT).show();
+            refresh();
+        }));
+        box.addView(row);
+
+        dlg.setContentView(box);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        dlg.show();
+    }
+
+    private Button rowBtn(String s, boolean primary, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setTextColor(0xFFFFFFFF);
+        b.setBackground(primary ? round(ACC, 14, 0, 0) : round(ROW, 14, 1, 0x55FFFFFF));
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        lp.leftMargin = dp(4);
+        lp.rightMargin = dp(4);
+        b.setLayoutParams(lp);
+        return b;
     }
 
     // ============================================================ UI helper
@@ -333,6 +582,10 @@ public class MainActivity extends Activity {
     }
 
     private void cycleRow(LinearLayout parent, String title, String sub, String key, int[] vals, String[] names, int def) {
+        cycleRow(parent, title, sub, key, vals, names, def, null);
+    }
+
+    private void cycleRow(LinearLayout parent, String title, String sub, String key, int[] vals, String[] names, int def, Runnable after) {
         TextView v = valueRow(parent, title, sub, null);
         Runnable upd = () -> {
             int cur = Prefs.sp(this).getInt(key, def), idx = 0;
@@ -345,6 +598,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < vals.length; i++) if (vals[i] == cur) idx = i;
             Prefs.sp(this).edit().putInt(key, vals[(idx + 1) % vals.length]).apply();
             upd.run();
+            if (after != null) after.run();
         });
     }
 

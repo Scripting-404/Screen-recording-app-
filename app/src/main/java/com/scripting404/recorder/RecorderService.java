@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -22,8 +23,10 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -31,6 +34,7 @@ import android.view.WindowManager;
 import android.widget.Toast;
 
 import java.util.Locale;
+import java.util.Random;
 
 /**
  * Satu service untuk semuanya: tombol melayang, perekaman, dan SATU notifikasi.
@@ -58,8 +62,18 @@ public class RecorderService extends Service {
     private WindowManager.LayoutParams lp;
     private boolean docked, dragging, blink;
     private int side = 1; // -1 kiri, 1 kanan
+    private float yFrac = 0.3f;     // posisi vertikal sebagai pecahan tinggi layar (tetap benar setelah rotasi)
+    private int lastSw, lastSh;
+    private DisplayManager.DisplayListener dispL;
+    private final Random rnd = new Random();
 
     @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        scheduleReposition();
+    }
 
     // ============================================================ perintah
     @Override
@@ -95,7 +109,7 @@ public class RecorderService extends Service {
     private void startRec(Intent i) {
         if (state != IDLE || recorder != null) return;
         // Android 14+: FGS mediaProjection harus aktif sebelum getMediaProjection
-        startForeground(NID, notif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        startForeground(NID, notif(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION | (wantMic() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
         try {
             int code = i.getIntExtra("code", 0);
             @SuppressWarnings("deprecation") Intent data = i.getParcelableExtra("data");
@@ -114,12 +128,11 @@ public class RecorderService extends Service {
             }
             recorder = new Recorder(this);
             recorder.onProjectionStopped = () -> main.post(this::stopRec);
-            recorder.start(mp, uid);
+            recorder.start(mp, uid, uid >= 0 ? label : "layar");
             state = REC;
-            String codec = recorder.mimeUsed.contains("hevc") ? "HEVC" : "H.264";
-            IntroOverlay.show(this, uid >= 0 ? label : "layar",
-                    recorder.width() + "x" + recorder.height() + " " + Prefs.fps(this) + "fps " + codec,
-                    recorder.withAudio() ? label + " ✓" : "nonaktif");
+            IntroSpec is = recorder.intro();
+            // Mode seluruh layar + intro sudah ikut terekam di video: jangan tampilkan lagi di layar (akan dobel)
+            if (is != null && !(recorder.introBaked() && Prefs.scope(this) == 0)) IntroOverlay.show(this, is);
         } catch (Throwable t) {
             toast("Gagal merekam: " + t.getMessage());
             try { if (recorder != null) recorder.abort(); } catch (Throwable ignored) { }
@@ -148,11 +161,12 @@ public class RecorderService extends Service {
         new Thread(() -> {
             r.stop();
             final boolean ok = r.saved();
+            final String where = r.where();
             main.post(() -> {
                 recorder = null;
                 state = IDLE;
                 stopping = false;
-                toast(ok ? "Tersimpan di Movies/Scripting404" : "Rekaman terlalu pendek, tidak disimpan");
+                toast(ok ? "Tersimpan di " + where : "Rekaman terlalu pendek, tidak disimpan");
                 afterStateChange();
             }); 
         }, "s404-stop").start();
@@ -166,18 +180,22 @@ public class RecorderService extends Service {
             return;
         }
         int type = state == IDLE ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+                : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                | (recorder != null && recorder.usesMic() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
         startForeground(NID, notif(), type);
         if (btn != null) {
             docked = false;
             btn.setAlpha(1f);
             int w = state == IDLE ? circle() : pillW();
             lp.width = w;
-            lp.x = Math.max(0, Math.min(lp.x, screenW() - w));
-            try { wm.updateViewLayout(btn, lp); } catch (Throwable ignored) { }
-            btn.invalidate();
+            reposition();
             resetDock();
         }
+    }
+
+    private boolean wantMic() {
+        return Prefs.audio(this) && Prefs.modeUsesMic(Prefs.amode(this))
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void toast(String s) { main.post(() -> Toast.makeText(getApplicationContext(), s, Toast.LENGTH_LONG).show()); }
@@ -228,7 +246,7 @@ public class RecorderService extends Service {
     // ============================================================ tombol melayang
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
     private int circle() { return dp(52); }
-    private int pillW() { return dp(172); }
+    private int pillW() { return dp(184); }
 
     private int screenW() {
         DisplayMetrics m = new DisplayMetrics();
@@ -252,27 +270,87 @@ public class RecorderService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         btn = new FloatBtn();
         side = Prefs.sp(this).getInt("bside", 1);
+        lastSw = screenW();
+        lastSh = screenH();
+        float saved = Prefs.sp(this).getFloat("byf", -1f);
+        if (saved < 0f) {
+            int oldY = Prefs.sp(this).getInt("by", dp(240));
+            saved = oldY / (float) Math.max(1, lastSh - circle());
+        }
+        yFrac = Math.max(0f, Math.min(1f, saved));
         lp = new WindowManager.LayoutParams(state == IDLE ? circle() : pillW(), circle(),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.y = Prefs.sp(this).getInt("by", dp(240));
-        lp.x = side < 0 ? dp(4) : screenW() - lp.width - dp(4);
+        // tetap tampil di area poni/notch saat layar diputar
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        lp.y = yFromFrac();
+        lp.x = side < 0 ? dp(4) : lastSw - lp.width - dp(4);
         wm.addView(btn, lp);
         overlayRunning = true;
         btn.setOnTouchListener(this::onTouch);
+
+        dispL = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int id) { }
+            @Override public void onDisplayRemoved(int id) { }
+            @Override public void onDisplayChanged(int id) { if (id == Display.DEFAULT_DISPLAY) scheduleReposition(); }
+        };
+        try { ((DisplayManager) getSystemService(DISPLAY_SERVICE)).registerDisplayListener(dispL, main); } catch (Throwable ignored) { }
+
         main.post(tick);
+        main.post(eyeTick);
         resetDock();
         updateNotif();
     }
 
     private void hideOverlay() {
         main.removeCallbacks(tick);
+        main.removeCallbacks(eyeTick);
         main.removeCallbacks(dockR);
+        main.removeCallbacks(repos);
+        try { if (dispL != null) ((DisplayManager) getSystemService(DISPLAY_SERVICE)).unregisterDisplayListener(dispL); } catch (Throwable ignored) { }
+        dispL = null;
         try { if (btn != null) wm.removeView(btn); } catch (Throwable ignored) { }
         btn = null;
         overlayRunning = false;
+    }
+
+    private int yFromFrac() {
+        int range = Math.max(0, lastSh - (lp == null ? circle() : lp.height));
+        return Math.round(Math.max(0f, Math.min(1f, yFrac)) * range);
+    }
+
+    private float fracFromY() {
+        int range = Math.max(1, screenH() - lp.height);
+        return Math.max(0f, Math.min(1f, lp.y / (float) range));
+    }
+
+    private void pushLayout() {
+        try { if (btn != null) wm.updateViewLayout(btn, lp); } catch (Throwable ignored) { }
+        if (btn != null) btn.invalidate();
+    }
+
+    /** Menaruh ulang tombol sesuai ukuran layar sekarang (dipanggil saat rotasi / ukuran layar berubah). */
+    private final Runnable repos = this::reposition;
+
+    private void scheduleReposition() {
+        if (btn == null) return;
+        main.removeCallbacks(repos);
+        main.postDelayed(repos, 80);
+        main.postDelayed(repos, 500);
+    }
+
+    private void reposition() {
+        if (btn == null || lp == null) return;
+        lastSw = screenW();
+        lastSh = screenH();
+        int w = lp.width;
+        lp.y = yFromFrac();
+        if (docked) lp.x = side < 0 ? -w / 2 : lastSw - w / 2;
+        else lp.x = side < 0 ? dp(4) : lastSw - w - dp(4);
+        pushLayout();
     }
 
     private final Runnable tick = new Runnable() {
@@ -280,14 +358,19 @@ public class RecorderService extends Service {
             if (btn == null) return;
             blink = !blink;
             if (!dragging) {
-                int sw = screenW();
-                int w = lp.width;
-                int want = docked ? (side < 0 ? -w / 2 : sw - w / 2) : Math.max(0, Math.min(lp.x, sw - w));
-                if (want != lp.x) { lp.x = want; try { wm.updateViewLayout(btn, lp); } catch (Throwable ignored) { } }
-                lp.y = Math.max(0, Math.min(lp.y, screenH() - lp.height));
+                if (screenW() != lastSw || screenH() != lastSh) reposition();
+                else btn.invalidate();
             }
-            btn.invalidate();
             main.postDelayed(this, 500);
+        }
+    };
+
+    private final Runnable eyeTick = new Runnable() {
+        @Override public void run() {
+            if (btn == null) return;
+            btn.stepEye(SystemClock.uptimeMillis());
+            btn.invalidate();
+            main.postDelayed(this, 40);
         }
     };
 
@@ -315,7 +398,8 @@ public class RecorderService extends Service {
         if (btn == null || dragging) return;
         int sw = screenW();
         side = (lp.x + lp.width / 2 < sw / 2) ? -1 : 1;
-        Prefs.sp(this).edit().putInt("bside", side).putInt("by", lp.y).apply();
+        yFrac = fracFromY();
+        Prefs.sp(this).edit().putInt("bside", side).putFloat("byf", yFrac).apply();
         docked = true;
         int c = circle();
         int oldW = lp.width;
@@ -379,7 +463,8 @@ public class RecorderService extends Service {
                 dragging = false;
                 if (moved) {
                     side = (lp.x + lp.width / 2 < screenW() / 2) ? -1 : 1;
-                    Prefs.sp(this).edit().putInt("bside", side).putInt("by", lp.y).apply();
+                    yFrac = fracFromY();
+                    Prefs.sp(this).edit().putInt("bside", side).putFloat("byf", yFrac).apply();
                     resetDock();
                 } else if (e.getAction() == MotionEvent.ACTION_UP) {
                     tap(e.getX());
@@ -425,8 +510,77 @@ public class RecorderService extends Service {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rf = new RectF();
         private final Path path = new Path();
+        private final Path eye = new Path();
 
-        FloatBtn() { super(RecorderService.this); p.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)); }
+        // keadaan mata: posisi pupil saat ini (ex, ey) menuju target (tx, ty), kedip
+        private float ex, ey, tx, ty, blinkT;
+        private long nextLook, nextBlink, blinkStart = -1;
+
+        FloatBtn() {
+            super(RecorderService.this);
+            p.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            long now = SystemClock.uptimeMillis();
+            nextLook = now + 600;
+            nextBlink = now + 2200;
+        }
+
+        /** Menggerakkan pupil ke arah acak dan sesekali berkedip. */
+        void stepEye(long now) {
+            if (now >= nextLook) {
+                if (rnd.nextInt(100) < 22) {
+                    tx = 0f; ty = 0f;
+                } else {
+                    double a = rnd.nextDouble() * Math.PI * 2;
+                    float r = 0.45f + rnd.nextFloat() * 0.55f;
+                    tx = (float) Math.cos(a) * r;
+                    ty = (float) Math.sin(a) * r;
+                }
+                nextLook = now + 450 + rnd.nextInt(1700);
+            }
+            ex += (tx - ex) * 0.28f;
+            ey += (ty - ey) * 0.28f;
+            if (blinkStart < 0 && now >= nextBlink) {
+                blinkStart = now;
+                nextBlink = now + 2200 + rnd.nextInt(4200);
+            }
+            if (blinkStart >= 0) {
+                float k = (now - blinkStart) / 170f;
+                if (k >= 1f) { blinkStart = -1; blinkT = 0f; }
+                else blinkT = (float) Math.sin(Math.PI * k);
+            }
+        }
+
+        /** Mata berbentuk almond: kelopak (lid 0..1) menutup sebagian, pupil mengikuti (ex, ey). */
+        private void drawEye(Canvas c, float cx, float cy, float r, int iris, float lid) {
+            float open = Math.max(0.05f, 1f - Math.max(blinkT, lid));
+            float half = r * 0.58f * open;
+            eye.reset();
+            eye.moveTo(cx - r, cy);
+            eye.quadTo(cx, cy - 2f * half, cx + r, cy);
+            eye.quadTo(cx, cy + 2f * half, cx - r, cy);
+            eye.close();
+
+            c.save();
+            c.clipPath(eye);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFEEF1F8);
+            c.drawRect(cx - r, cy - r, cx + r, cy + r, p);
+            float ir = r * 0.50f;
+            float ix = cx + ex * r * 0.42f, iy = cy + ey * r * 0.14f;
+            p.setColor(iris);
+            c.drawCircle(ix, iy, ir, p);
+            p.setColor(0xFF0B0F1A);
+            c.drawCircle(ix, iy, ir * 0.5f, p);
+            p.setColor(0xCCFFFFFF);
+            c.drawCircle(ix - ir * 0.28f, iy - ir * 0.30f, ir * 0.2f, p);
+            c.restore();
+
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1));
+            p.setColor(0x88FFFFFF);
+            c.drawPath(eye, p);
+            p.setStyle(Paint.Style.FILL);
+        }
 
         @Override
         protected void onDraw(Canvas c) {
@@ -447,24 +601,18 @@ public class RecorderService extends Service {
             if (!pill) {
                 float shift = docked ? (side < 0 ? dp(9) : -dp(9)) : 0;
                 float cx = w / 2f + shift, cy = h / 2f;
-                if (state == IDLE) {
-                    p.setColor(0xFFFF3B5C);
-                    c.drawCircle(cx, cy, r * 0.42f, p);
-                } else {
-                    p.setColor(paused || blink ? accent : 0x66FF3B5C);
-                    c.drawCircle(cx, cy, r * 0.34f, p);
-                }
+                int iris = state == IDLE ? 0xFFFF3B5C : (paused || blink ? accent : 0xFF9B2540);
+                drawEye(c, cx, cy, w * 0.36f, iris, paused ? 0.45f : 0f);
                 return;
             }
             float cy = h / 2f;
-            // titik status
-            p.setColor(paused || blink ? accent : 0x66FF3B5C);
-            c.drawCircle(dp(20), cy, dp(5), p);
+            // mata status
+            drawEye(c, dp(24), cy, dp(13), paused || blink ? accent : 0xFF9B2540, paused ? 0.45f : 0f);
             // waktu
             p.setColor(0xFFFFFFFF);
             p.setTextSize(dp(15));
             String t = fmt(recorder == null ? 0 : recorder.elapsedMs());
-            c.drawText(t, dp(32), cy + dp(5), p);
+            c.drawText(t, dp(44), cy + dp(5), p);
             // tombol jeda / lanjut
             float gx = w - dp(54) - dp(26);
             p.setColor(0xFFFFFFFF);
