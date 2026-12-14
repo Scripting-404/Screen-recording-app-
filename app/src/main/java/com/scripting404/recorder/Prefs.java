@@ -12,6 +12,8 @@ final class Prefs {
     static boolean hevc(Context c) { return sp(c).getInt("codec", 1) == 1; }
     static int abr(Context c) { return sp(c).getInt("abr", 192); }      // kbps
     static boolean audio(Context c) { return sp(c).getBoolean("audio", true); }
-    static boolean hideBtn(Context c) { return sp(c).getBoolean("hideBtn", true); }
+    static boolean hideBtn(Context c) { return sp(c).getBoolean("hideBtn", false); }
+    static int scope(Context c) { return sp(c).getInt("scope", 1); }  // 1 = satu aplikasi, 0 = seluruh layar
+    static int dock(Context c) { return sp(c).getInt("dock", 3000); }  // ms, 0 = mati
     static boolean autoDetect(Context c) { return sp(c).getBoolean("autoDetect", false); }
 }

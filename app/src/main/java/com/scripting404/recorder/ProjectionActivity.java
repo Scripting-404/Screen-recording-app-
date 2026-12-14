@@ -23,10 +23,17 @@ public class ProjectionActivity extends Activity {
             finish();
             return;
         }
+        if (RecorderService.state != RecorderService.IDLE) { finish(); return; }
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        Intent i = Build.VERSION.SDK_INT >= 34
-                ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : m.createScreenCaptureIntent();
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 34) {
+            MediaProjectionConfig cfg = Prefs.scope(this) == 1
+                    ? MediaProjectionConfig.createConfigForUserChoice()
+                    : MediaProjectionConfig.createConfigForDefaultDisplay();
+            i = m.createScreenCaptureIntent(cfg);
+        } else {
+            i = m.createScreenCaptureIntent();
+        }
         startActivityForResult(i, REQ);
     }
 

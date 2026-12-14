@@ -60,6 +60,9 @@ final class Recorder {
     private final List<Pending> pending = new ArrayList<>();
     private long baseUs;
     private long lastV = -1, lastA = -1;
+    private volatile boolean paused, needKey;
+    private long pauseStartUs, pausedTotalUs;
+    String mimeUsed = "";
 
     private static final class Pending {
         final boolean video; final ByteBuffer data; final MediaCodec.BufferInfo info;
@@ -148,6 +151,7 @@ final class Recorder {
             f.setInteger(MediaFormat.KEY_OPERATING_RATE, fps);
             codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             vw = ww; vh = hh;
+            mimeUsed = mime;
             return codec;
         } catch (Exception e) {
             codec.release();
@@ -224,6 +228,7 @@ final class Recorder {
                 int n = arec.read(buf, 0, buf.length);
                 if (n < 0) break;
                 if (n == 0) continue;
+                if (paused) continue;
                 int fr = n / 4;
                 if (startRel < 0) {
                     startRel = Math.max(0, System.nanoTime() / 1000 - baseUs - fr * 1_000_000L / SAMPLE_RATE);
@@ -261,12 +266,22 @@ final class Recorder {
             boolean eos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
             if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) info.size = 0;
             if (info.size > 0 && b != null) {
-                long rel = video ? info.presentationTimeUs - baseUs : info.presentationTimeUs;
-                if (rel < 0) rel = 0;
-                if (video) { if (rel <= lastV) rel = lastV + 1; lastV = rel; }
-                else { if (rel <= lastA) rel = lastA + 1; lastA = rel; }
-                info.presentationTimeUs = rel;
-                write(video, b, info);
+                boolean drop = false;
+                if (video) {
+                    if (paused) drop = true;
+                    else if (needKey) {
+                        if ((info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) needKey = false;
+                        else drop = true;
+                    }
+                }
+                if (!drop) {
+                    long rel = video ? info.presentationTimeUs - baseUs - pausedTotalUs : info.presentationTimeUs;
+                    if (rel < 0) rel = 0;
+                    if (video) { if (rel <= lastV) rel = lastV + 1; lastV = rel; }
+                    else { if (rel <= lastA) rel = lastA + 1; lastA = rel; }
+                    info.presentationTimeUs = rel;
+                    write(video, b, info);
+                }
             }
             codec.releaseOutputBuffer(i, false);
             if (eos) return true;
@@ -342,6 +357,48 @@ final class Recorder {
                 cr.delete(uri, null, null);
             }
         } catch (Throwable ignored) { }
+        try { if (mp != null) mp.stop(); } catch (Throwable ignored) { }
+    }
+
+    // ---------------------------------------------------------------- jeda
+    void pause() {
+        if (!running || paused) return;
+        pauseStartUs = System.nanoTime() / 1000;
+        paused = true;
+    }
+
+    void resume() {
+        if (!running || !paused) return;
+        pausedTotalUs += System.nanoTime() / 1000 - pauseStartUs;
+        needKey = true;
+        try {
+            android.os.Bundle b = new android.os.Bundle();
+            b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+            venc.setParameters(b);
+        } catch (Throwable ignored) { }
+        paused = false;
+    }
+
+    boolean isPaused() { return paused; }
+
+    long elapsedMs() {
+        if (!running) return 0;
+        long now = System.nanoTime() / 1000;
+        long cur = now - baseUs - pausedTotalUs - (paused ? now - pauseStartUs : 0);
+        return Math.max(0, cur / 1000);
+    }
+
+    /** Dipanggil bila start() gagal di tengah jalan. */
+    void abort() {
+        running = false;
+        try { if (vd != null) vd.release(); } catch (Throwable ignored) { }
+        try { if (venc != null) { venc.stop(); venc.release(); } } catch (Throwable ignored) { }
+        try { if (arec != null) arec.stop(); } catch (Throwable ignored) { }
+        releaseAudio();
+        try { if (inSurface != null) inSurface.release(); } catch (Throwable ignored) { }
+        try { if (muxer != null) muxer.release(); } catch (Throwable ignored) { }
+        try { if (pfd != null) pfd.close(); } catch (Throwable ignored) { }
+        try { if (uri != null) ctx.getContentResolver().delete(uri, null, null); } catch (Throwable ignored) { }
         try { if (mp != null) mp.stop(); } catch (Throwable ignored) { }
     }
 
