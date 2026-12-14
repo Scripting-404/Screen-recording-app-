@@ -63,6 +63,7 @@ final class IntroCompositor {
     private int aPosO, aTexO, uTexO, sTexO, aPosT, aTexT, sTexT, uAlphaT;
     private FloatBuffer posO, texO, posT, texT;
     private final float[] texMat = new float[16];
+    private float bs = 1f;
     private Bitmap bmp;
     private Canvas bmpCanvas;
 
@@ -149,7 +150,10 @@ final class IntroCompositor {
         params(GLES11Ext.GL_TEXTURE_EXTERNAL_OES);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introTex);
         params(GLES20.GL_TEXTURE_2D);
-        bmp = Bitmap.createBitmap(painter.cardW, painter.cardH, Bitmap.Config.ARGB_8888);
+        float area = (float) painter.cardW * painter.cardH;
+        bs = area > 1_400_000f ? (float) Math.sqrt(1_400_000f / area) : 1f;
+        bmp = Bitmap.createBitmap(Math.max(1, Math.round(painter.cardW * bs)),
+                Math.max(1, Math.round(painter.cardH * bs)), Bitmap.Config.ARGB_8888);
         bmpCanvas = new Canvas(bmp);
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
 
@@ -242,7 +246,10 @@ final class IntroCompositor {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, introTex);
         if (t - lastBmpT >= 30) {
             bmp.eraseColor(0);
+            bmpCanvas.save();
+            bmpCanvas.scale(bs, bs);
             painter.draw(bmpCanvas, t);
+            bmpCanvas.restore();
             GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp);
             lastBmpT = t;
         }

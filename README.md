@@ -14,6 +14,8 @@ Perekam layar fokus game untuk Android 10+ (diuji target: vivo Y19s, Android 16)
 - Hasil bawaan: `Movies/Scripting404`
 
 ## Kode intro (Lua)
+Tombol **Contoh** di editor berisi 6 intro siap pakai (termasuk layar penuh). Mode `pos = "full"` memberi kanvas seluruh layar; tersedia juga `g.oval`, `g.radial`, bentuk bebas `g.pbegin/pline/pquad/pcubic/pfill/pstroke`, `hsv`, `rnd`, `ease_out_bounce`, `ease_out_elastic`.
+
 Intro adalah script Lua yang menggambar sendiri kartunya. Edit di aplikasi: bagian INTRO > Kode intro (tombol Panduan, Pratinjau, Cek kode, Reset, Simpan).
 
 ```lua

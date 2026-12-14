@@ -25,7 +25,10 @@ final class IntroOverlay {
     private static void build(Context c, String code, Map<String, String> vars, boolean report) {
         WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
         DisplayMetrics dm = c.getResources().getDisplayMetrics();
-        IntroScript sc = IntroScript.create(code, vars, dm.density, dm.widthPixels, dm.heightPixels);
+        DisplayMetrics real = new DisplayMetrics();
+        ((android.hardware.display.DisplayManager) c.getSystemService(Context.DISPLAY_SERVICE))
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(real);
+        IntroScript sc = IntroScript.create(code, vars, dm.density, real.widthPixels, real.heightPixels);
         if (report && sc.loadError() != null)
             Toast.makeText(c, "Kode intro error, dipakai intro bawaan:\n" + sc.loadError(), Toast.LENGTH_LONG).show();
         IntroView v = new IntroView(c, sc, wm, report);
@@ -34,7 +37,7 @@ final class IntroOverlay {
                 sc.cardW, sc.cardH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         int gv = sc.vAlign < 0 ? Gravity.TOP : sc.vAlign > 0 ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;

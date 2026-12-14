@@ -7,6 +7,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Picture;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -125,6 +126,32 @@ function ease_in_out(k) k = clamp(k, 0, 1); if k < 0.5 then return 2 * k * k end
 function ease_out_back(k) k = clamp(k, 0, 1) - 1; return k * k * (2.1 * k + 1.1) + 1 end
 function pulse(t, period) local ph = (t % period) / (period / 2); if ph < 1 then return ph end return 2 - ph end
 function blink(t, period) return math.floor(t / period) % 2 == 0 end
+function map(x, a, b, c, d) return c + (d - c) * ((x - a) / (b - a)) end
+function rnd(n) local x = math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - math.floor(x) end
+function ease_out_bounce(k)
+  k = clamp(k, 0, 1)
+  if k < 1 / 2.75 then return 7.5625 * k * k end
+  if k < 2 / 2.75 then k = k - 1.5 / 2.75; return 7.5625 * k * k + 0.75 end
+  if k < 2.5 / 2.75 then k = k - 2.25 / 2.75; return 7.5625 * k * k + 0.9375 end
+  k = k - 2.625 / 2.75; return 7.5625 * k * k + 0.984375
+end
+function ease_out_elastic(k)
+  k = clamp(k, 0, 1)
+  if k == 0 or k == 1 then return k end
+  return 2 ^ (-10 * k) * math.sin((k * 10 - 0.75) * (2 * math.pi / 3)) + 1
+end
+function hsv(h, s, v)
+  h = (h % 360) / 60
+  local i = math.floor(h)
+  local f = h - i
+  local p, q, u = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
+  if i == 0 then return v * 255, u * 255, p * 255 end
+  if i == 1 then return q * 255, v * 255, p * 255 end
+  if i == 2 then return p * 255, v * 255, u * 255 end
+  if i == 3 then return p * 255, q * 255, v * 255 end
+  if i == 4 then return u * 255, p * 255, v * 255 end
+  return v * 255, p * 255, q * 255
+end
 function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math.floor(t / (speed or 24)) + 1) end
 """;
 
@@ -253,24 +280,29 @@ function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math
             ex.shutdownNow();
             throw new IllegalStateException(message(ee));
         }
-        double w = clampD((Double) cfg[0], 20, 480), h = clampD((Double) cfg[1], 10, 640);
+        String pos0 = ((String) cfg[3]).toLowerCase(Locale.US);
+        boolean full = pos0.startsWith("f");
+        double sdw = sw / (double) density, sdh = sh / (double) density;
+        double w = full ? sdw : clampD((Double) cfg[0], 20, Math.max(480, sdw));
+        double h = full ? sdh : clampD((Double) cfg[1], 10, Math.max(640, sdh));
         cardW = (int) Math.ceil(w * d);
         cardH = (int) Math.ceil(h * d);
         enterMs = (long) clampD((Double) cfg[5], 0, 3000);
         exitMs = (long) clampD((Double) cfg[6], 0, 3000);
         totalMs = (long) clampD((Double) cfg[2], 500, 60000);
-        String pos = ((String) cfg[3]).toLowerCase(Locale.US);
+        String pos = full ? "cc" : pos0;
         if (pos.equals("c")) pos = "cc";
         if (pos.length() < 2) pos = "tr";
         char v = pos.charAt(0), hh = pos.charAt(1);
         vAlign = v == 'b' ? 1 : v == 'c' ? 0 : -1;
         hAlign = hh == 'l' ? -1 : hh == 'c' ? 0 : 1;
         String from = ((String) cfg[4]).toLowerCase(Locale.US);
+        if (full && from.isEmpty()) from = "none";
         if (from.isEmpty()) from = (vAlign == 0 && hAlign == 0) ? "top" : (hAlign < 0 ? "left" : "right");
         dirX = from.equals("right") ? 1 : from.equals("left") ? -1 : 0;
         dirY = from.equals("bottom") ? 1 : from.equals("top") ? -1 : 0;
-        marginPx = (float) clampD((Double) cfg[7], 0, 200) * d;
-        edgePx = (float) clampD((Double) cfg[8], 0, 400) * d;
+        marginPx = full ? 0f : (float) clampD((Double) cfg[7], 0, 200) * d;
+        edgePx = full ? 0f : (float) clampD((Double) cfg[8], 0, 400) * d;
     }
 
     private static double clampD(double v, double lo, double hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -408,6 +440,7 @@ function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math
         Canvas cv;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Path path = new Path();
+        final Path gp = new Path();
         final RectF rf = new RectF();
         int col = 0xFFFFFFFF, saves;
         float alpha = 1f;
@@ -459,6 +492,28 @@ function typewrite(s, t, speed) if t < 0 then return "" end return g.sub(s, math
                 return LuaValue.NONE;
             });
             reg(t, "circle", a -> { cv.drawCircle(f(a, 1), f(a, 2), f(a, 3), paint(true, 0)); return LuaValue.NONE; });
+            reg(t, "oval", a -> {
+                rf.set(f(a, 1), f(a, 2), f(a, 1) + f(a, 3), f(a, 2) + f(a, 4));
+                cv.drawOval(rf, paint(true, 0));
+                return LuaValue.NONE;
+            });
+            reg(t, "oframe", a -> {
+                rf.set(f(a, 1), f(a, 2), f(a, 1) + f(a, 3), f(a, 2) + f(a, 4));
+                cv.drawOval(rf, paint(false, f(a, 5, 1)));
+                return LuaValue.NONE;
+            });
+            reg(t, "radial", a -> {
+                if (a.narg() < 5) { shader = null; return LuaValue.NONE; }
+                shader = new RadialGradient(f(a, 1), f(a, 2), Math.max(0.01f, f(a, 3)), parseColor(a.checkjstring(4)), parseColor(a.checkjstring(5)), Shader.TileMode.CLAMP);
+                return LuaValue.NONE;
+            });
+            reg(t, "pbegin", a -> { gp.reset(); gp.moveTo(f(a, 1), f(a, 2)); return LuaValue.NONE; });
+            reg(t, "pline", a -> { gp.lineTo(f(a, 1), f(a, 2)); return LuaValue.NONE; });
+            reg(t, "pquad", a -> { gp.quadTo(f(a, 1), f(a, 2), f(a, 3), f(a, 4)); return LuaValue.NONE; });
+            reg(t, "pcubic", a -> { gp.cubicTo(f(a, 1), f(a, 2), f(a, 3), f(a, 4), f(a, 5), f(a, 6)); return LuaValue.NONE; });
+            reg(t, "pclose", a -> { gp.close(); return LuaValue.NONE; });
+            reg(t, "pfill", a -> { cv.drawPath(gp, paint(true, 0)); return LuaValue.NONE; });
+            reg(t, "pstroke", a -> { cv.drawPath(gp, paint(false, f(a, 1, 1))); return LuaValue.NONE; });
             reg(t, "ring", a -> { cv.drawCircle(f(a, 1), f(a, 2), f(a, 3), paint(false, f(a, 4, 1))); return LuaValue.NONE; });
             reg(t, "line", a -> { cv.drawLine(f(a, 1), f(a, 2), f(a, 3), f(a, 4), paint(false, f(a, 5, 1))); return LuaValue.NONE; });
             reg(t, "arc", a -> {

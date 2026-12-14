@@ -425,7 +425,8 @@ public class MainActivity extends Activity {
             "STRUKTUR\n"
             + "intro = { w=290, h=130, duration=4000, pos=\"tr\", from=\"right\", enter=450, exit=380, margin=10, top=40 }\n"
             + "function draw(t) ... end   -- t = ms sejak intro mulai\n\n"
-            + "pos: tl tc tr cl c cr bl bc br   |   from: right left top bottom none\n"
+            + "pos: tl tc tr cl c cr bl bc br full   |   from: right left top bottom none\n"
+            + "pos=\"full\" -> kartu menutupi seluruh layar (w,h diabaikan); pakai screen.w dan screen.h.\n"
             + "Satuan semua dalam dp. Titik (0,0) = pojok kiri atas kartu.\n\n"
             + "GAMBAR (objek g)\n"
             + "g.color(\"#RRGGBB\" / \"#RRGGBBAA\" / nama)  atau g.color(r,g,b,a)\n"
@@ -438,16 +439,30 @@ public class MainActivity extends Activity {
             + "g.measure(teks,ukuran,tebal)   g.len(teks)   g.sub(teks,n)\n"
             + "g.clip(x,y,w,h,radius)   g.push()   g.pop()\n"
             + "g.move(x,y)   g.rotate(derajat,px,py)   g.zoom(sx,sy)\n"
-            + "g.gradient(x1,y1,x2,y2,\"#c1\",\"#c2\")  (tanpa argumen = hapus)\n\n"
+            + "g.gradient(x1,y1,x2,y2,\"#c1\",\"#c2\")  (tanpa argumen = hapus)\n"
+            + "g.radial(x,y,r,\"#c1\",\"#c2\")  gradien lingkaran (tanpa argumen = hapus)\n"
+            + "g.oval(x,y,w,h)   g.oframe(x,y,w,h,tebal)\n"
+            + "BENTUK BEBAS: g.pbegin(x,y) g.pline(x,y) g.pquad(cx,cy,x,y) g.pcubic(x1,y1,x2,y2,x,y)\n"
+            + "              g.pclose()  lalu g.pfill() atau g.pstroke(tebal)\n\n"
             + "BANTUAN\n"
-            + "clamp(x,a,b) lerp(a,b,k) ease_out(k) ease_in(k) ease_in_out(k) ease_out_back(k)\n"
+            + "clamp(x,a,b) lerp(a,b,k) map(x,a,b,c,d) rnd(seed)=acak tetap 0..1\n"
+            + "ease_out ease_in ease_in_out ease_out_back ease_out_bounce ease_out_elastic\n"
+            + "hsv(h,s,v) -> r,g,b  (pakai: g.color(hsv(120,1,1)))\n"
             + "pulse(t,periode) blink(t,periode) typewrite(teks,t,ms_per_huruf)\n\n"
             + "VARIABEL\n"
             + "target video audio res fps codec bitrate device date time\n"
             + "screen.w screen.h (ukuran layar dalam dp)\n\n"
             + "CATATAN\n"
+            + "Variabel global di script tetap hidup antar frame, jadi bisa dipakai sebagai state. "
+            + "Tombol Contoh berisi kode siap pakai. "
             + "Gunakan Cek kode sebelum menyimpan. Jika kode error, aplikasi memakai intro bawaan. "
             + "Lua 5.2 tanpa akses file / sistem.";
+
+    private void pickPreset(EditText et) {
+        new AlertDialog.Builder(this).setTitle("Contoh intro (belum tersimpan)")
+                .setItems(IntroPresets.NAMES, (d, which) -> et.setText(IntroPresets.code(which)))
+                .show();
+    }
 
     private void openIntroEditor() {
         Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
@@ -494,6 +509,7 @@ public class MainActivity extends Activity {
         LinearLayout row1 = new LinearLayout(this);
         row1.addView(rowBtn("Pratinjau", false, v -> previewIntro(et.getText().toString())));
         row1.addView(rowBtn("Cek kode", false, v -> checkIntro(et.getText().toString())));
+        row1.addView(rowBtn("Contoh", false, v -> pickPreset(et)));
         box.addView(row1);
         LinearLayout row2 = new LinearLayout(this);
         row2.addView(rowBtn("Reset ke bawaan", false, v -> {
