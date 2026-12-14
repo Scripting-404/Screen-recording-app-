@@ -58,7 +58,7 @@ final class Recorder {
     private Surface inSurface;
     private Thread vThread, aThread, micThread;
     private IntroCompositor comp;
-    private IntroSpec introSpec;
+    private Map<String, String> introVars;
     private boolean introBaked, safOut, micUsed;
     private String audioDesc = "nonaktif", where = "";
     private final PcmRing micRing = new PcmRing(SAMPLE_RATE / 2);
@@ -88,7 +88,7 @@ final class Recorder {
     int height() { return vh; }
     boolean withAudio() { return hasAudio; }
     boolean usesMic() { return micUsed; }
-    IntroSpec intro() { return introSpec; }
+    Map<String, String> introVars() { return introVars; }
     boolean introBaked() { return introBaked; }
     String where() { return where; }
 
@@ -149,13 +149,13 @@ final class Recorder {
             vars.put("bitrate", Prefs.vbr(ctx) + " Mbps");
             vars.put("video", vw + "x" + vh + " " + fps + "fps " + codec);
             vars.put("audio", audioDesc);
-            IntroSpec.addCommon(vars);
-            introSpec = IntroSpec.parse(IntroSpec.script(ctx), vars);
+            IntroScript.addCommon(vars);
+            introVars = vars;
             if (Prefs.introVideo(ctx)) {
                 try {
                     float dens = ctx.getResources().getDisplayMetrics().density * vw / (float) Math.max(1, m.widthPixels);
-                    IntroPainter pt = new IntroPainter(introSpec, dens, (int) (vw * 0.92f));
-                    comp = new IntroCompositor(inSurface, vw, vh, pt);
+                    IntroScript sc = IntroScript.create(IntroScript.code(ctx), vars, dens, vw, vh);
+                    comp = new IntroCompositor(inSurface, vw, vh, sc);
                     target = comp.start();
                     introBaked = true;
                 } catch (Throwable t) {

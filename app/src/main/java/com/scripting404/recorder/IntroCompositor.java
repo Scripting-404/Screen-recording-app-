@@ -48,7 +48,7 @@ final class IntroCompositor {
 
     private final Surface out;
     private final int w, h;
-    private final IntroPainter painter;
+    private final IntroScript painter;
 
     private HandlerThread thread;
     private Handler gh;
@@ -69,7 +69,7 @@ final class IntroCompositor {
     private boolean haveFrame, introActive = true;
     private long introT0 = -1, lastBmpT = -1000, lastPts = 0, lastRenderNs = 0;
 
-    IntroCompositor(Surface encoderSurface, int width, int height, IntroPainter p) {
+    IntroCompositor(Surface encoderSurface, int width, int height, IntroScript p) {
         out = encoderSurface; w = width; h = height; painter = p;
     }
 
@@ -173,6 +173,7 @@ final class IntroCompositor {
         dpy = EGL14.EGL_NO_DISPLAY;
         ctx = EGL14.EGL_NO_CONTEXT;
         surf = EGL14.EGL_NO_SURFACE;
+        try { painter.close(); } catch (Throwable ignored) { }
         try { if (bmp != null) bmp.recycle(); } catch (Throwable ignored) { }
     }
 
@@ -245,20 +246,13 @@ final class IntroCompositor {
             GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp);
             lastBmpT = t;
         }
-        float d = painter.d, m = 10f * d, edge = 40f * d;
+        float d = painter.d, m = painter.marginPx, edge = painter.edgePx;
         float cw = painter.cardW, ch = painter.cardH;
-        String pos = painter.spec.pos;
-        float x, y, dx = 0, dy = 0;
-        boolean left = pos.endsWith("l");
-        boolean center = pos.equals("c");
-        boolean bottom = pos.startsWith("b");
-        x = center ? (w - cw) / 2f : (left ? m : w - cw - m);
-        y = center ? (h - ch) / 2f : (bottom ? h - ch - edge : edge);
+        float x = painter.hAlign == 0 ? (w - cw) / 2f : (painter.hAlign < 0 ? m : w - cw - m);
+        float y = painter.vAlign == 0 ? (h - ch) / 2f : (painter.vAlign < 0 ? edge : h - ch - edge);
         float s = painter.slide(t);
-        if (center) dy = -s * (ch + 60f * d);
-        else dx = (left ? -1f : 1f) * s * (cw + m + 20f * d);
-        x += dx;
-        y += dy;
+        x += painter.dirX * s * (cw + m + 20f * d);
+        y += painter.dirY * s * (ch + edge + 20f * d);
 
         float x0 = x / w * 2f - 1f, x1 = (x + cw) / w * 2f - 1f;
         float y0 = 1f - y / h * 2f, y1 = 1f - (y + ch) / h * 2f;

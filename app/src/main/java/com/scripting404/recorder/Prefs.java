@@ -28,7 +28,7 @@ final class Prefs {
     // ---- intro
     static boolean introOn(Context c) { return sp(c).getBoolean("introOn", true); }
     static boolean introVideo(Context c) { return sp(c).getBoolean("introVideo", true); }
-    static String introScript(Context c) { return sp(c).getString("introScript", ""); }  // kosong = bawaan
+    static String introCode(Context c) { return sp(c).getString("introCode", ""); }  // kosong = kode bawaan (Lua)
 
     // ---- lokasi simpan: 0 = galeri (MediaStore), 1 = folder pilihan (SAF)
     static int saveMode(Context c) { return sp(c).getInt("saveMode", 0); }

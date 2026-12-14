@@ -130,9 +130,9 @@ public class RecorderService extends Service {
             recorder.onProjectionStopped = () -> main.post(this::stopRec);
             recorder.start(mp, uid, uid >= 0 ? label : "layar");
             state = REC;
-            IntroSpec is = recorder.intro();
             // Mode seluruh layar + intro sudah ikut terekam di video: jangan tampilkan lagi di layar (akan dobel)
-            if (is != null && !(recorder.introBaked() && Prefs.scope(this) == 0)) IntroOverlay.show(this, is);
+            if (recorder.introVars() != null && !(recorder.introBaked() && Prefs.scope(this) == 0))
+                IntroOverlay.show(this, IntroScript.code(this), recorder.introVars(), false);
         } catch (Throwable t) {
             toast("Gagal merekam: " + t.getMessage());
             try { if (recorder != null) recorder.abort(); } catch (Throwable ignored) { }

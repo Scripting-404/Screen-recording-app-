@@ -138,8 +138,8 @@ public class MainActivity extends Activity {
         LinearLayout ci = card("6 · INTRO");
         ci.addView(switchRow("Tampilkan intro", "Kartu kecil saat rekaman dimulai", "introOn", true));
         ci.addView(switchRow("Rekam intro ke dalam video", "Intro ikut terekam, termasuk di mode satu aplikasi", "introVideo", true));
-        introVal = valueRow(ci, "Kode intro", "Ubah teks, warna, posisi, dan kecepatan", v -> openIntroEditor());
-        ci.addView(secondary("Pratinjau intro", v -> previewIntro(IntroSpec.script(this))));
+        introVal = valueRow(ci, "Kode intro (Lua)", "Tulis kode sendiri untuk menggambar intro", v -> openIntroEditor());
+        ci.addView(secondary("Pratinjau intro", v -> previewIntro(IntroScript.code(this))));
 
         // ---------- shizuku
         LinearLayout c5 = card("7 · SHIZUKU (opsional)");
@@ -175,7 +175,7 @@ public class MainActivity extends Activity {
         targetVal.setText(targetLabel() + "  ›");
         galVal.setText(Prefs.galleryPath(this) + "  ›");
         safVal.setText(safStatus() + "  ›");
-        introVal.setText((Prefs.introScript(this).trim().isEmpty() ? "Bawaan" : "Kustom") + "  ›");
+        introVal.setText((Prefs.introCode(this).trim().isEmpty() ? "Bawaan" : "Kustom") + "  ›");
         heroBtn.setText(RecorderService.overlayRunning ? "Matikan tombol melayang" : "Aktifkan tombol melayang");
     }
 
@@ -392,13 +392,62 @@ public class MainActivity extends Activity {
     }
 
     // ============================================================ intro
-    private void previewIntro(String script) {
+    private void previewIntro(String code) {
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "Beri izin tampil di atas aplikasi lain dulu", Toast.LENGTH_SHORT).show();
             return;
         }
-        IntroOverlay.show(getApplicationContext(), IntroSpec.parse(script, IntroSpec.sampleVars(this)));
+        IntroOverlay.show(getApplicationContext(), code, IntroScript.sampleVars(), true);
     }
+
+    /** Menjalankan kode di latar belakang lalu menampilkan hasilnya (OK atau pesan error + nomor baris). */
+    private void checkIntro(String code) {
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        new Thread(() -> {
+            String msg;
+            try {
+                IntroScript sc = IntroScript.create(code, IntroScript.sampleVars(), dm.density, dm.widthPixels, dm.heightPixels);
+                String err = sc.loadError() != null ? sc.loadError() : sc.test();
+                msg = err != null ? "Error:\n" + err
+                        : "Kode OK.\nUkuran " + Math.round(sc.cardW / dm.density) + "x" + Math.round(sc.cardH / dm.density)
+                        + " dp, durasi " + sc.totalMs + " ms.";
+                sc.close();
+            } catch (Throwable t) {
+                msg = "Error: " + t.getMessage();
+            }
+            final String m = msg;
+            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Cek kode").setMessage(m)
+                    .setPositiveButton("OK", null).show());
+        }).start();
+    }
+
+    private static final String HELP =
+            "STRUKTUR\n"
+            + "intro = { w=290, h=130, duration=4000, pos=\"tr\", from=\"right\", enter=450, exit=380, margin=10, top=40 }\n"
+            + "function draw(t) ... end   -- t = ms sejak intro mulai\n\n"
+            + "pos: tl tc tr cl c cr bl bc br   |   from: right left top bottom none\n"
+            + "Satuan semua dalam dp. Titik (0,0) = pojok kiri atas kartu.\n\n"
+            + "GAMBAR (objek g)\n"
+            + "g.color(\"#RRGGBB\" / \"#RRGGBBAA\" / nama)  atau g.color(r,g,b,a)\n"
+            + "g.alpha(0..1)   g.font(\"mono\"|\"sans\"|\"serif\")\n"
+            + "g.rect(x,y,w,h,radius)   g.frame(x,y,w,h,radius,tebal)\n"
+            + "g.circle(x,y,r)   g.ring(x,y,r,tebal)\n"
+            + "g.line(x1,y1,x2,y2,tebal)   g.arc(x,y,r,mulai,sapu,tebal)\n"
+            + "g.poly(x1,y1,x2,y2,x3,y3,...)\n"
+            + "g.text(teks,x,y,ukuran,tebal,\"l\"|\"c\"|\"r\")   y = garis dasar\n"
+            + "g.measure(teks,ukuran,tebal)   g.len(teks)   g.sub(teks,n)\n"
+            + "g.clip(x,y,w,h,radius)   g.push()   g.pop()\n"
+            + "g.move(x,y)   g.rotate(derajat,px,py)   g.zoom(sx,sy)\n"
+            + "g.gradient(x1,y1,x2,y2,\"#c1\",\"#c2\")  (tanpa argumen = hapus)\n\n"
+            + "BANTUAN\n"
+            + "clamp(x,a,b) lerp(a,b,k) ease_out(k) ease_in(k) ease_in_out(k) ease_out_back(k)\n"
+            + "pulse(t,periode) blink(t,periode) typewrite(teks,t,ms_per_huruf)\n\n"
+            + "VARIABEL\n"
+            + "target video audio res fps codec bitrate device date time\n"
+            + "screen.w screen.h (ukuran layar dalam dp)\n\n"
+            + "CATATAN\n"
+            + "Gunakan Cek kode sebelum menyimpan. Jika kode error, aplikasi memakai intro bawaan. "
+            + "Lua 5.2 tanpa akses file / sistem.";
 
     private void openIntroEditor() {
         Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
@@ -409,49 +458,58 @@ public class MainActivity extends Activity {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(text("Kode intro", 20, TXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(text("Kode intro (Lua)", 20, TXT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView guide = text("Panduan", 15, ACC, true);
+        guide.setPadding(dp(12), dp(6), dp(12), dp(6));
+        guide.setOnClickListener(v -> {
+            TextView tv = text(HELP, 12, TXT, false);
+            tv.setTypeface(Typeface.MONOSPACE);
+            tv.setPadding(dp(20), dp(12), dp(20), dp(12));
+            ScrollView hs = new ScrollView(this);
+            hs.addView(tv);
+            new AlertDialog.Builder(this).setTitle("Panduan kode intro").setView(hs).setPositiveButton("Tutup", null).show();
+        });
+        head.addView(guide);
         TextView close = text("Tutup", 15, ACC, true);
         close.setOnClickListener(v -> dlg.dismiss());
         head.addView(close);
         box.addView(head);
 
-        box.addView(text("Satu baris = satu baris di kartu intro.\n"
-                + "Warna: awali baris dengan [cyan] [white] [red] [green] [yellow] [dim] atau [#RRGGBB].\n"
-                + "Perintah: #title teks, #hold ms, #speed ms, #pos tl|tr|bl|br|c\n"
-                + "Variabel: {target} {video} {audio} {res} {fps} {codec} {bitrate} {device} {date} {time}", 12, DIM, false));
-
         EditText et = new EditText(this);
         et.setTypeface(Typeface.MONOSPACE);
-        et.setTextSize(13);
+        et.setTextSize(12);
         et.setTextColor(TXT);
-        et.setHintTextColor(DIM);
         et.setBackground(round(ROW, 12, 0, 0));
         et.setPadding(dp(12), dp(12), dp(12), dp(12));
         et.setGravity(Gravity.TOP | Gravity.START);
-        et.setHorizontallyScrolling(false);
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        et.setText(IntroSpec.script(this));
+        et.setHorizontallyScrolling(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        et.setText(IntroScript.code(this));
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         elp.topMargin = dp(10);
         elp.bottomMargin = dp(10);
         box.addView(et, elp);
 
-        LinearLayout row = new LinearLayout(this);
-        row.addView(rowBtn("Pratinjau", false, v -> previewIntro(et.getText().toString())));
-        row.addView(rowBtn("Reset", false, v -> {
-            et.setText(IntroSpec.DEFAULT);
-            Prefs.sp(this).edit().remove("introScript").apply();
+        LinearLayout row1 = new LinearLayout(this);
+        row1.addView(rowBtn("Pratinjau", false, v -> previewIntro(et.getText().toString())));
+        row1.addView(rowBtn("Cek kode", false, v -> checkIntro(et.getText().toString())));
+        box.addView(row1);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.addView(rowBtn("Reset ke bawaan", false, v -> {
+            et.setText(IntroScript.DEFAULT_CODE);
+            Prefs.sp(this).edit().remove("introCode").apply();
             Toast.makeText(this, "Dikembalikan ke bawaan", Toast.LENGTH_SHORT).show();
             refresh();
         }));
-        row.addView(rowBtn("Simpan", true, v -> {
-            String s = et.getText().toString();
-            if (s.trim().isEmpty() || s.equals(IntroSpec.DEFAULT)) Prefs.sp(this).edit().remove("introScript").apply();
-            else Prefs.sp(this).edit().putString("introScript", s).apply();
+        row2.addView(rowBtn("Simpan", true, v -> {
+            String c = et.getText().toString();
+            if (c.trim().isEmpty() || c.equals(IntroScript.DEFAULT_CODE)) Prefs.sp(this).edit().remove("introCode").apply();
+            else Prefs.sp(this).edit().putString("introCode", c).apply();
             Toast.makeText(this, "Intro disimpan", Toast.LENGTH_SHORT).show();
             refresh();
         }));
-        box.addView(row);
+        box.addView(row2);
 
         dlg.setContentView(box);
         Window w = dlg.getWindow();

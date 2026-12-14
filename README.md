@@ -13,9 +13,14 @@ Perekam layar fokus game untuk Android 10+ (diuji target: vivo Y19s, Android 16)
 - UI aplikasi memakai layar penuh (edge-to-edge, termasuk area poni dan bilah navigasi)
 - Hasil bawaan: `Movies/Scripting404`
 
-## Kode intro
-Satu baris = satu baris kartu. Awali baris dengan `[cyan] [white] [red] [green] [yellow] [dim]` atau `[#RRGGBB]`.
-Perintah: `#title teks`, `#hold ms`, `#speed ms`, `#pos tl|tr|bl|br|c`.
-Variabel: `{target} {video} {audio} {res} {fps} {codec} {bitrate} {device} {date} {time}`.
+## Kode intro (Lua)
+Intro adalah script Lua yang menggambar sendiri kartunya. Edit di aplikasi: bagian INTRO > Kode intro (tombol Panduan, Pratinjau, Cek kode, Reset, Simpan).
 
-Build otomatis lewat GitHub Actions (`.github/workflows/build.yml`) → unduh dari tab Releases atau Artifacts.
+```lua
+intro = { w = 290, h = 120, duration = 3500, pos = "tr", from = "right" }
+function draw(t)
+  g.color("#090D16F2"); g.rect(0, 0, 290, 120, 14)
+  g.color("#FF3B5C");   g.circle(24, 24, 8 + 3 * pulse(t, 900))
+  g.color("white");     g.text("REC " .. target, 44, 29, 14, true)
+end
+```
